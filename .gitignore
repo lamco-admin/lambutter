@@ -9,3 +9,4 @@ Cargo.lock.bak
 *.swp
 *.swo
 .DS_Store
+fuzz/logs
