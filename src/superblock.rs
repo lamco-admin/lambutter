@@ -150,6 +150,11 @@ fn try_load_one<R: BlockRead>(reader: &mut R, offset: u64) -> CopyOutcome {
         return CopyOutcome::BadGeometry;
     }
 
+    // The array is a fixed 2,048 bytes, and the size says how much is used.
+    if sb.sys_chunk_array_size as usize > sb.sys_chunk_array.len() {
+        return CopyOutcome::BadGeometry;
+    }
+
     CopyOutcome::Valid(sb)
 }
 
@@ -275,6 +280,26 @@ mod tests {
         assert!(matches!(
             load(&mut reader, device_size),
             Err(Error::BadSuperblock(SuperblockReason::BadCsum))
+        ));
+    }
+
+    #[test]
+    fn system_chunk_array_size_past_the_array_is_refused() {
+        // A valid checksum over a size the 2,048-byte array can't hold. The
+        // chunk parser used to take it as the bound for each entry's stripes.
+        let mut sb_bytes = build_minimal_valid_sb();
+        sb_bytes[160..164].copy_from_slice(&0xFFFFu32.to_le_bytes());
+        let body_csum = crc32c(&sb_bytes[CSUM_LEN..]);
+        sb_bytes[0..4].copy_from_slice(&body_csum.to_le_bytes());
+
+        let mut device = vec![0u8; SUPERBLOCK_PRIMARY_OFFSET as usize + SUPERBLOCK_SIZE];
+        device[SUPERBLOCK_PRIMARY_OFFSET as usize..].copy_from_slice(&sb_bytes);
+
+        let mut reader: &[u8] = &device;
+        let device_size = device.len() as u64;
+        assert!(matches!(
+            load(&mut reader, device_size),
+            Err(Error::BadSuperblock(SuperblockReason::BadGeometry))
         ));
     }
 

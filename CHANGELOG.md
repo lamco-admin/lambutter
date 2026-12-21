@@ -13,6 +13,20 @@ exist in git for `v0.1.0`, `v0.1.1`, `v0.3.0` and later releases;
 `v0.1.2` through `v0.2.0` document phases of work that did not get
 separate publishable releases.
 
+## [Unreleased]
+
+No new error tokens, so a patch release under the policy below.
+
+### Fixed
+
+- **A crafted superblock could panic the open.** `sys_chunk_array_size` was
+  never compared with the 2,048-byte array, and a chunk entry's stripe count
+  was bounded only by that size. A superblock with a valid checksum, a size of
+  0xFFFF and a chunk claiming 100 stripes panicked on a slice past the array
+  (`format/repr.rs`), which aborts a bootloader. A copy whose size is past
+  the array is now a bad copy (`BadSuperblock(BadGeometry)`), and the chunk
+  parser refuses a length past the array it's given. Affects 0.3.0 to 0.5.0.
+
 ## [0.5.0] - 2026-10-15
 
 New error tokens, so a minor release under the policy below.

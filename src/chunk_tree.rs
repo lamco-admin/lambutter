@@ -126,6 +126,12 @@ impl ChunkMap {
     /// many stripe entries follow. Only `CHUNK_ITEM_KEY` keys are present in
     /// the array per spec.
     pub(crate) fn parse_system_chunk_array(&mut self, array: &[u8], used: usize) -> Result<()> {
+        if used > array.len() {
+            return Err(Error::CorruptBtree {
+                token: "sys_chunk_short_stripes",
+                logical: 0,
+            });
+        }
         let mut p = 0usize;
         while p < used {
             if p + DiskKey::SIZE > used {
@@ -464,6 +470,18 @@ mod tests {
             map.resolve(0x0010_0010).unwrap_err(),
             Error::UnsupportedProfile("prof_other_device")
         );
+    }
+
+    /// A used length past the 2,048-byte array can't come from a real
+    /// superblock. Bounding stripes by it let a chunk entry claim stripes past
+    /// the end of the array.
+    #[test]
+    fn used_length_past_the_array_is_refused() {
+        let entry = build_sys_chunk_entry(0x0010_0000, 0x10_0000, 100, &[(1, 0x0010_0000)]);
+        let mut array = [0u8; 2048];
+        array[..entry.len()].copy_from_slice(&entry);
+        let mut map = ChunkMap::default();
+        assert!(map.parse_system_chunk_array(&array, 4096).is_err());
     }
 
     #[test]
