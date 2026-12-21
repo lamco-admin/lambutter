@@ -22,7 +22,7 @@ use crate::{
         constants::{
             BTRFS_MAGIC, CSUM_TYPE_BLAKE2, CSUM_TYPE_CRC32C, CSUM_TYPE_SHA256, CSUM_TYPE_XXHASH,
             MAX_NODE_SIZE, MAX_SECTOR_SIZE, MIN_NODE_SIZE, MIN_SECTOR_SIZE, SUPERBLOCK_OFFSETS,
-            SUPERBLOCK_SIZE,
+            SUPERBLOCK_PRIMARY_OFFSET, SUPERBLOCK_SIZE,
         },
         flags::IncompatFlags,
         repr::Superblock,
@@ -58,6 +58,10 @@ pub(crate) fn load<R: BlockRead>(reader: &mut R, device_size_bytes: u64) -> Resu
         }
 
         match try_load_one(reader, offset) {
+            // A valid primary is the filesystem. A copy can outlive the
+            // filesystem that wrote it: reformatting a device leaves the
+            // old far copies behind, and their generation can be higher.
+            CopyOutcome::Valid(sb) if offset == SUPERBLOCK_PRIMARY_OFFSET => return Ok(sb),
             CopyOutcome::Valid(sb) => match &best {
                 None => best = Some(sb),
                 Some(current) if sb.generation > current.generation => best = Some(sb),
@@ -150,6 +154,12 @@ fn try_load_one<R: BlockRead>(reader: &mut R, offset: u64) -> CopyOutcome {
         return CopyOutcome::BadGeometry;
     }
 
+    // Each copy records where it lives. One that names another place was
+    // copied there, not written there.
+    if sb.bytenr != offset {
+        return CopyOutcome::BadGeometry;
+    }
+
     // The array is a fixed 2,048 bytes, and the size says how much is used.
     if sb.sys_chunk_array_size as usize > sb.sys_chunk_array.len() {
         return CopyOutcome::BadGeometry;
@@ -169,6 +179,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        block_read::BlockRead,
         checksum::crc32c,
         format::constants::{CSUM_LEN, FSID_LEN, SUPERBLOCK_PRIMARY_OFFSET},
     };
@@ -421,7 +432,7 @@ mod tests {
     fn damaged_csum_type_in_primary_falls_back_to_a_valid_copy() {
         let mut primary = build_minimal_valid_sb();
         primary[196..198].copy_from_slice(&CSUM_TYPE_SHA256.to_le_bytes());
-        let backup = build_minimal_valid_sb();
+        let backup = sb_copy(1, SUPERBLOCK_OFFSETS[1]);
 
         let secondary = SUPERBLOCK_OFFSETS[1] as usize;
         let mut device = vec![0u8; secondary + SUPERBLOCK_SIZE];
@@ -435,29 +446,70 @@ mod tests {
         assert_eq!(sb.csum_type, CSUM_TYPE_CRC32C);
     }
 
+    /// A device that holds superblocks at a few offsets and fails to read
+    /// anywhere else.
+    struct Copies(Vec<(u64, [u8; SUPERBLOCK_SIZE])>);
+
+    impl BlockRead for Copies {
+        type Error = ();
+        fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> core::result::Result<(), ()> {
+            let (_, sb) = self.0.iter().find(|(at, _)| *at == offset).ok_or(())?;
+            buf.copy_from_slice(sb);
+            Ok(())
+        }
+    }
+
+    /// A valid superblock for `generation`, naming `bytenr` as where it lives.
+    fn sb_copy(generation: u64, bytenr: u64) -> [u8; SUPERBLOCK_SIZE] {
+        let mut sb = build_minimal_valid_sb();
+        sb[48..56].copy_from_slice(&bytenr.to_le_bytes());
+        sb[72..80].copy_from_slice(&generation.to_le_bytes());
+        let csum = crc32c(&sb[CSUM_LEN..]);
+        sb[0..4].copy_from_slice(&csum.to_le_bytes());
+        sb
+    }
+
+    fn load_copies(copies: Vec<(u64, [u8; SUPERBLOCK_SIZE])>) -> Result<Superblock> {
+        load(&mut Copies(copies), 1 << 40)
+    }
+
     #[test]
-    fn picks_highest_generation_among_valid_copies() {
-        // Two SBs at primary and secondary; secondary wins on generation.
-        let mut sb_a = build_minimal_valid_sb();
-        sb_a[72..80].copy_from_slice(&100u64.to_le_bytes());
-        let body_a = crc32c(&sb_a[CSUM_LEN..]);
-        sb_a[0..4].copy_from_slice(&body_a.to_le_bytes());
+    fn a_valid_primary_wins_over_a_newer_copy() {
+        // A copy left behind by an earlier filesystem on the same device can
+        // carry a higher generation than the live one. Linux uses the
+        // primary when it's valid.
+        let [primary, mirror, ..] = SUPERBLOCK_OFFSETS;
+        let sb = load_copies(vec![
+            (primary, sb_copy(100, primary)),
+            (mirror, sb_copy(900, mirror)),
+        ])
+        .unwrap();
+        assert_eq!(sb.generation, 100);
+    }
 
-        let mut sb_b = build_minimal_valid_sb();
-        sb_b[72..80].copy_from_slice(&200u64.to_le_bytes());
-        let body_b = crc32c(&sb_b[CSUM_LEN..]);
-        sb_b[0..4].copy_from_slice(&body_b.to_le_bytes());
+    #[test]
+    fn the_newest_copy_wins_when_the_primary_is_damaged() {
+        let [primary, mirror, third, _] = SUPERBLOCK_OFFSETS;
+        let mut damaged = sb_copy(300, primary);
+        damaged[100] ^= 0xFF;
+        let sb = load_copies(vec![
+            (primary, damaged),
+            (mirror, sb_copy(200, mirror)),
+            (third, sb_copy(250, third)),
+        ])
+        .unwrap();
+        assert_eq!(sb.generation, 250);
+    }
 
-        let secondary = SUPERBLOCK_OFFSETS[1] as usize;
-        let mut device = vec![0u8; secondary + SUPERBLOCK_SIZE];
-        device[SUPERBLOCK_PRIMARY_OFFSET as usize
-            ..SUPERBLOCK_PRIMARY_OFFSET as usize + SUPERBLOCK_SIZE]
-            .copy_from_slice(&sb_a);
-        device[secondary..].copy_from_slice(&sb_b);
-
-        let mut reader: &[u8] = &device;
-        let device_size = device.len() as u64;
-        let sb = load(&mut reader, device_size).expect("at least one copy is valid");
-        assert_eq!(sb.generation, 200);
+    #[test]
+    fn a_copy_that_names_another_location_is_not_a_copy() {
+        // A valid superblock copied to the wrong offset records where it was
+        // written; it isn't this device's mirror.
+        let [primary, mirror, ..] = SUPERBLOCK_OFFSETS;
+        let mut damaged = sb_copy(100, primary);
+        damaged[100] ^= 0xFF;
+        let err =
+            load_copies(vec![(primary, damaged), (mirror, sb_copy(200, primary))]).unwrap_err();
+        assert!(matches!(err, Error::BadSuperblock(_)), "{err:?}");
     }
 }

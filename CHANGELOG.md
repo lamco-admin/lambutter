@@ -33,6 +33,14 @@ No new error tokens, so a patch release under the policy below.
   first extent that starts at or past the size and reads the rest as zeros.
   `read_file_at` already did, so LamBoot, which uses it, wasn't affected.
   Affects 0.3.0 to 0.5.0.
+- **A stale superblock copy could win over the live one.** The loader took
+  the highest generation among all copies without checking where each copy
+  says it lives. Reformatting a large device with a smaller filesystem leaves
+  the old filesystem's far copies behind, and one with a higher generation
+  made lambutter show the old files while Linux showed the new ones. A valid
+  primary is now used as it is, and a copy whose recorded location isn't the
+  offset it was read from is a bad copy. The highest generation still picks
+  among the copies when the primary is damaged. Affects 0.3.0 to 0.5.0.
 
 ## [0.5.0] - 2026-10-15
 
