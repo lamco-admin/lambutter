@@ -41,6 +41,13 @@ No new error tokens, so a patch release under the policy below.
   primary is now used as it is, and a copy whose recorded location isn't the
   offset it was read from is a bad copy. The highest generation still picks
   among the copies when the primary is damaged. Affects 0.3.0 to 0.5.0.
+- **A damaged copy of a mirrored tree block ended the read.** The first copy of
+  a block in a DUP or RAID1 chunk was the only one tried, so one damaged byte
+  in one copy of the root tree block gave `CsumMismatch` at open, where Linux
+  mounts the filesystem from the other copy. A copy that can't be read or
+  fails its checks is now followed by the next copy on the device, and the
+  first copy's error is returned only when none is good. File data isn't
+  checksummed, so this covers tree blocks only. Affects 0.3.0 to 0.5.0.
 
 ## [0.5.0] - 2026-10-15
 

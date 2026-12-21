@@ -101,3 +101,68 @@ fn extent_past_the_size_ends_the_file_instead_of_failing_it() {
     let data = fs.read_file(path("/hello.txt")).unwrap();
     assert_eq!(data, vec![0u8; size]);
 }
+
+/// Flip a byte in the body of a tree block, leaving its checksum stale.
+fn damage(img: &mut [u8], at: usize) {
+    img[at + 4096] ^= 0xFF;
+}
+
+/// Pairs of tree blocks with identical contents: DUP metadata keeps two
+/// copies of every block, and mkfs writes the same bytes to both.
+fn mirrored_blocks(img: &[u8]) -> Vec<(usize, usize)> {
+    let mut by_content = std::collections::HashMap::<&[u8], Vec<usize>>::new();
+    for at in tree_blocks(img) {
+        by_content
+            .entry(&img[at..at + NODESIZE])
+            .or_default()
+            .push(at);
+    }
+    let mut pairs: Vec<(usize, usize)> = by_content
+        .into_values()
+        .filter(|at| at.len() == 2)
+        .map(|at| (at[0], at[1]))
+        .collect();
+    pairs.sort_unstable();
+    pairs
+}
+
+fn read_everything(img: &[u8]) -> Result<Vec<Vec<u8>>, lambutter::Error> {
+    let mut fs = open(img)?;
+    Ok(vec![
+        fs.read_file(path("/dup-test.txt"))?,
+        fs.read_file(path("/sub/nested.txt"))?,
+    ])
+}
+
+#[test]
+fn a_damaged_copy_of_a_dup_block_falls_back_to_the_other() {
+    let mut img = load_image("f5_dup_metadata");
+    let good = read_everything(&img).unwrap();
+    let pairs = mirrored_blocks(&img);
+    assert!(
+        pairs.len() > 3,
+        "DUP metadata is mirrored: {} pairs",
+        pairs.len()
+    );
+
+    // Damage one copy of every block. Whichever copy the reader tries first,
+    // the other one is good.
+    for &(first, _) in &pairs {
+        damage(&mut img, first);
+    }
+    assert_eq!(read_everything(&img).unwrap(), good);
+}
+
+#[test]
+fn a_block_damaged_in_every_copy_still_reports_the_checksum() {
+    let mut img = load_image("f5_dup_metadata");
+    for (first, second) in mirrored_blocks(&img) {
+        damage(&mut img, first);
+        damage(&mut img, second);
+    }
+    let err = read_everything(&img).unwrap_err();
+    assert!(
+        matches!(err, lambutter::Error::CsumMismatch { .. }),
+        "{err:?}"
+    );
+}

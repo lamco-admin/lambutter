@@ -103,19 +103,56 @@ impl TreeBlock {
 
 /// Read a tree block from disk. Verifies metadata CRC32C and (sanity)
 /// the bytenr embedded in the block matches the requested logical address.
+///
+/// A DUP or RAID1 chunk holds the block more than once. When a copy can't be
+/// read or fails its checks, the next copy on the device is tried, as Linux
+/// does, and the first copy's error is returned only if none of them is good.
 pub(crate) fn read_tree_block<R: BlockRead>(
     reader: &mut R,
     chunk_map: &ChunkMap,
     nodesize: u32,
     logical: u64,
 ) -> Result<TreeBlock> {
+    let first = match read_tree_block_copy(reader, chunk_map, nodesize, logical, 0) {
+        Ok(Some(block)) => return Ok(block),
+        Ok(None) => {
+            return Err(Error::CorruptBtree {
+                token: "chunk_unmapped",
+                logical,
+            })
+        }
+        Err(e) => e,
+    };
+    for copy in 1..MAX_COPIES {
+        match read_tree_block_copy(reader, chunk_map, nodesize, logical, copy) {
+            Ok(Some(block)) => return Ok(block),
+            Ok(None) => break,
+            Err(_) => {}
+        }
+    }
+    Err(first)
+}
+
+/// The most copies of a block any profile keeps (RAID1C4).
+const MAX_COPIES: usize = 4;
+
+/// One copy of the block, or `None` when the chunk has no `copy`th copy.
+fn read_tree_block_copy<R: BlockRead>(
+    reader: &mut R,
+    chunk_map: &ChunkMap,
+    nodesize: u32,
+    logical: u64,
+    copy: usize,
+) -> Result<Option<TreeBlock>> {
     let mut remaining = nodesize as u64;
     let mut cursor = logical;
     let mut body = vec![0u8; nodesize as usize];
 
     let mut written: usize = 0;
     while remaining > 0 {
-        let resolved = chunk_map.resolve(cursor)?;
+        let Some(resolved) = chunk_map.resolve_copy(cursor, copy)? else {
+            return Ok(None);
+        };
         let take = remaining.min(resolved.contiguous_bytes);
         let take_usize: usize = take.try_into().map_err(|_| Error::CorruptBtree {
             token: "read_chunk_too_large",
@@ -151,7 +188,7 @@ pub(crate) fn read_tree_block<R: BlockRead>(
 
     let block = TreeBlock { header, body };
     validate_keys_strictly_ascending(&block)?;
-    Ok(block)
+    Ok(Some(block))
 }
 
 /// Validate that the keys in a tree block are in strict ascending order.

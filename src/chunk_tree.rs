@@ -78,8 +78,10 @@ impl ChunkMapping {
     /// read. A chunk with no copy on it lives on another device of a
     /// multi-device filesystem and is refused rather than read from the
     /// wrong device. With no local device recorded (the bootstrap fuzz
-    /// entry point), the first stripe.
-    fn pick_stripe(&self, local_devid: Option<u64>) -> Result<&Stripe> {
+    /// entry point), the first stripe. `nth` counts the copies on that
+    /// device, so a DUP chunk has a second one, and `None` means there are no
+    /// more.
+    fn pick_stripe(&self, local_devid: Option<u64>, nth: usize) -> Result<Option<&Stripe>> {
         match self.profile() {
             0 | BLOCK_GROUP_DUP | BLOCK_GROUP_RAID1 | BLOCK_GROUP_RAID1C3 | BLOCK_GROUP_RAID1C4 => {
             }
@@ -93,12 +95,12 @@ impl ChunkMapping {
             return Err(Error::UnsupportedProfile("prof_no_stripes"));
         }
         match local_devid {
-            Some(devid) => self
-                .stripes
-                .iter()
-                .find(|s| s.devid == devid)
-                .ok_or(Error::UnsupportedProfile("prof_other_device")),
-            None => Ok(&self.stripes[0]),
+            Some(devid) => match self.stripes.iter().filter(|s| s.devid == devid).nth(nth) {
+                Some(stripe) => Ok(Some(stripe)),
+                None if nth == 0 => Err(Error::UnsupportedProfile("prof_other_device")),
+                None => Ok(None),
+            },
+            None => Ok(self.stripes.get(nth)),
         }
     }
 }
@@ -227,6 +229,16 @@ impl ChunkMap {
     /// Returns the maximum byte length contiguous in the same chunk so the
     /// caller can read efficiently.
     pub(crate) fn resolve(&self, logical: u64) -> Result<Resolved> {
+        self.resolve_copy(logical, 0)?.ok_or(Error::CorruptBtree {
+            token: "chunk_unmapped",
+            logical,
+        })
+    }
+
+    /// The same for the `copy`th copy of the chunk on the device being read:
+    /// DUP and the RAID1 profiles keep every byte twice or more. `None` when
+    /// the chunk has no such copy.
+    pub(crate) fn resolve_copy(&self, logical: u64, copy: usize) -> Result<Option<Resolved>> {
         let pos = self.mappings.partition_point(|m| m.logical <= logical);
         let mapping = pos
             .checked_sub(1)
@@ -249,7 +261,9 @@ impl ChunkMap {
             });
         }
 
-        let stripe = mapping.pick_stripe(self.local_devid)?;
+        let Some(stripe) = mapping.pick_stripe(self.local_devid, copy)? else {
+            return Ok(None);
+        };
         let offset_in_chunk = logical - mapping.logical;
         // For SINGLE, DUP, and RAID1/RAID1Cn the stripe covers the whole
         // chunk linearly: physical = stripe.offset + offset_in_chunk.
@@ -263,11 +277,11 @@ impl ChunkMap {
             })?;
         let bytes_remaining = mapping.length - offset_in_chunk;
 
-        Ok(Resolved {
+        Ok(Some(Resolved {
             devid: stripe.devid,
             physical,
             contiguous_bytes: bytes_remaining,
-        })
+        }))
     }
 }
 
