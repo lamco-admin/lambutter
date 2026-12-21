@@ -115,6 +115,8 @@ jobs:
         with:
           tool: cargo-fuzz
       - name: smoke each fuzz target (60s)
+        env:
+          ASAN_OPTIONS: allocator_may_return_null=1
         run: |
           ./fuzz/seed-corpus.sh
           for target in $(cargo fuzz list); do

@@ -15,6 +15,11 @@ cd "$(dirname "$0")/.."
 # These crates keep their seed corpora checked in, so there is nothing to build.
 [ ! -x ./fuzz/seed-corpus.sh ] || ./fuzz/seed-corpus.sh
 
+# A fuzzed file size can ask for an absurd allocation. The crate reserves it
+# fallibly and reports out-of-memory, but ASan aborts on a request past its own
+# maximum unless it's told to return null.
+export ASAN_OPTIONS="${ASAN_OPTIONS:-allocator_may_return_null=1}"
+
 # Fork-mode children write fuzz-N.log into the current directory.
 mkdir -p fuzz/logs
 cd fuzz/logs
