@@ -26,6 +26,13 @@ No new error tokens, so a patch release under the policy below.
   (`format/repr.rs`), which aborts a bootloader. A copy whose size is past
   the array is now a bad copy (`BadSuperblock(BadGeometry)`), and the chunk
   parser refuses a length past the array it's given. Affects 0.3.0 to 0.5.0.
+- **`read_file` failed on files that Linux reads.** A file that ends in a hole,
+  with space preallocated past its size (`truncate`, then `fallocate
+  --keep-size`), has an extent item starting at or past the size, and
+  `read_file` gave `CorruptBtree` with `extent_past_eof`. It now stops at the
+  first extent that starts at or past the size and reads the rest as zeros.
+  `read_file_at` already did, so LamBoot, which uses it, wasn't affected.
+  Affects 0.3.0 to 0.5.0.
 
 ## [0.5.0] - 2026-10-15
 

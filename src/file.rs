@@ -214,16 +214,14 @@ pub(crate) fn read_file<R: BlockRead>(
                     logical: leaf.header.bytenr,
                 });
             }
-            // Hole-fill any gap, capped at the remaining file size so a
-            // malformed EXTENT_DATA with key.offset >> file_size can't
-            // drive an unbounded allocation. The cap also protects against
-            // a 2^60-offset gap on inputs that bypassed the try_reserve at
-            // the top.
-            if extent_offset_in_file > file_size {
-                return Err(Error::CorruptBtree {
-                    token: "extent_past_eof",
-                    logical: leaf.header.bytenr,
-                });
+            // An extent that starts at or past the size holds none of the
+            // file: a file can end in a hole with space preallocated past its
+            // size. The file reads as zeros up to its size, which `finalize`
+            // fills in. This also keeps a malformed EXTENT_DATA with
+            // key.offset >> file_size from driving an unbounded allocation in
+            // the hole fill below.
+            if extent_offset_in_file >= file_size {
+                return finalize(out, file_size);
             }
             let gap = extent_offset_in_file - out.len() as u64;
             if gap > 0 {
