@@ -4,7 +4,7 @@
 //! check it's about instead of failing on the checksum.
 
 // Integration-test code: panicking on failure (unwrap/expect) is intended.
-#![expect(clippy::unwrap_used, clippy::expect_used)]
+#![expect(clippy::unwrap_used)]
 
 use std::{fs::File, io::Read, path::PathBuf};
 
