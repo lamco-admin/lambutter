@@ -28,6 +28,7 @@ include = [
     "LICENSE-APACHE",
     "LICENSE-MIT",
     "README.md",
+    "CHANGELOG.md",
 ]
 
 [features]

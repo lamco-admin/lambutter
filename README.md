@@ -40,14 +40,17 @@ or miss a file that was created and `fsync`ed but not yet committed.
 Mounting the filesystem once under Linux replays the log and commits it.
 
 **Validation posture:**
-- 55 host unit tests across all modules
+- 59 host unit tests across all modules
+- 3 crafted-image tests on kernel-written fixtures: an extent that starts past
+  its file's size, and DUP tree blocks damaged in one copy and in every copy
 - 15 fixture-based oracle tests on images written by the Linux kernel
   (uncompressed, zstd, zlib, LZO, DUP metadata, NO_HOLES sparse,
   symlinks, extents and directories spanning B-tree leaves, varied LZO
   segments, subvolumes and snapshots, chunked reads, RAID1 and single
   data across two devices, fscrypt markers set by hand on a
   kernel-written image, smoke)
-- 5 cargo-fuzz harnesses
+- 5 cargo-fuzz harnesses, all starting from the kernel-written fixtures with
+  checksums bypassed
 - Live host validation: `examples/inspect.rs` against live openSUSE
   Tumbleweed btrfs partition with Snapper-managed default-subvol
   redirect — 6 path reads (regular file 38 MB full-extent walk +
