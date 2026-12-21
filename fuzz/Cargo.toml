@@ -18,6 +18,8 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+# Decompresses the committed fixtures for fuzz_fixture.
+ruzstd = "0.9.1"
 lambutter = { path = "..", features = ["zstd", "zlib", "lzo", "std"] }
 
 [[bin]]
@@ -47,5 +49,11 @@ doc = false
 [[bin]]
 name = "fuzz_compressed_extent"
 path = "fuzz_targets/fuzz_compressed_extent.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_fixture"
+path = "fuzz_targets/fuzz_fixture.rs"
 test = false
 doc = false

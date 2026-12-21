@@ -77,6 +77,11 @@ pub(crate) fn verify_crc32c(body: &[u8], stored: &[u8]) -> bool {
     if stored.len() < 4 {
         return false;
     }
+    // Under `cargo fuzz` every checksum passes, so mutated images reach the
+    // parsers instead of failing the first block they read.
+    if cfg!(fuzzing) {
+        return true;
+    }
     let expected = u32::from_le_bytes([stored[0], stored[1], stored[2], stored[3]]);
     crc32c(body) == expected
 }

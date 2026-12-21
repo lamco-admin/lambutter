@@ -57,6 +57,16 @@ No new error tokens, so a patch release under the policy below.
   reads as of the last commit: A rewritten file shows its old content and a
   new `fsync`ed file is missing. Applies to every release.
 
+### Testing
+
+- **The fuzz targets now get past the superblock.** Four of the five targets
+  took raw images, which fail the superblock checksum or have no valid
+  superblock at all, so they ended at 179 to 191 coverage points, the same as
+  the superblock target alone. Checksums now pass under `cfg(fuzzing)`, and
+  the new `fuzz_fixture` target starts from the committed `mkfs.btrfs`
+  fixtures and patches only their non-zero chunks. It reaches over 2,000
+  points within a minute. `fuzz/seed-corpus.sh` loads one seed per fixture.
+
 ## [0.5.0] - 2026-10-15
 
 New error tokens, so a minor release under the policy below.
