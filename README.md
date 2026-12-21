@@ -33,6 +33,12 @@ for scope and [`CHANGELOG.md`](https://github.com/lamco-admin/lambutter/blob/mai
 for what changed. Data-block CSUM verification and snapshot enumeration
 are not implemented.
 
+**The log tree isn't replayed.** btrfs keeps recent `fsync`ed changes in a log
+tree that Linux replays at mount. lambutter reads the last committed tree and
+skips the log, so after a power cut or crash it can show a file's old content
+or miss a file that was created and `fsync`ed but not yet committed.
+Mounting the filesystem once under Linux replays the log and commits it.
+
 **Validation posture:**
 - 55 host unit tests across all modules
 - 15 fixture-based oracle tests on images written by the Linux kernel

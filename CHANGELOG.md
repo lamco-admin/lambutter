@@ -49,6 +49,14 @@ No new error tokens, so a patch release under the policy below.
   first copy's error is returned only when none is good. File data isn't
   checksummed, so this covers tree blocks only. Affects 0.3.0 to 0.5.0.
 
+### Documented
+
+- **The log tree isn't replayed, and the README now says so.** Changes that
+  were `fsync`ed but not yet committed when power was cut live in the log
+  tree, which Linux replays at mount and lambutter skips. Such a filesystem
+  reads as of the last commit: A rewritten file shows its old content and a
+  new `fsync`ed file is missing. Applies to every release.
+
 ## [0.5.0] - 2026-10-15
 
 New error tokens, so a minor release under the policy below.
