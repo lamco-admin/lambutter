@@ -66,6 +66,18 @@ No new error tokens, so a patch release under the policy below.
   all five targets now start from the committed `mkfs.btrfs` fixtures and
   patch only their non-zero chunks, which takes them to 1,400 to 2,100 points
   within a minute. `fuzz/seed-corpus.sh` loads one seed per fixture.
+- **`read_file` no longer reserves the size the inode claims.** The buffer was
+  reserved from the inode's size before a byte was read, so a few bytes of
+  inode could ask for hundreds of GiB. A 232-byte fuzz input requested 244 GiB.
+  A UEFI heap that can't grant that, or grants part of it, starves the boot.
+  The file's extent items are now checked first, in one pass over their
+  headers. The size must be backed by extents with data (a regular extent's
+  range has to be mapped, and a compressed one can't expand past 16 MiB), plus
+  at most 16 MiB of zeros from holes, preallocation and a size past the last
+  extent, and `read_file` returns at most 256 MiB, as
+  `OutOfMemory("file_buffer")` or `OutOfMemory("hole_fill")` otherwise. A
+  sparse file with more than 16 MiB of unbacked zeros, or a file over 256 MiB,
+  now needs `read_file_at`. Affects 0.3.0 to 0.5.0.
 
 ## [0.5.0] - 2026-10-15
 

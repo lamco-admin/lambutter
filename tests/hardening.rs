@@ -5,10 +5,53 @@
 
 // Integration-test code: panicking on failure (unwrap/expect) is intended.
 #![expect(clippy::unwrap_used)]
+// The allocation probe below wraps the system allocator.
+#![expect(unsafe_code, reason = "a counting global allocator needs unsafe impls")]
 
-use std::{fs::File, io::Read, path::PathBuf};
+use std::{
+    alloc::{GlobalAlloc, Layout, System},
+    cell::Cell,
+    fs::File,
+    io::Read,
+    path::PathBuf,
+};
 
 use lambutter::{Btrfs, Path};
+
+/// Records the largest single allocation each test thread asks for, and
+/// refuses the absurd ones so a test can see the request without the machine
+/// paying for it.
+struct Probe;
+
+thread_local! {
+    static LARGEST_REQUEST: Cell<usize> = const { Cell::new(0) };
+}
+
+// SAFETY: Every method forwards to `System` with the caller's layout, so the
+// allocator contract is `System`'s. The thread-local access is a `Cell` with
+// a const initializer, which neither allocates nor panics.
+unsafe impl GlobalAlloc for Probe {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        LARGEST_REQUEST.with(|c| c.set(c.get().max(layout.size())));
+        if layout.size() > 1 << 36 {
+            return std::ptr::null_mut();
+        }
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        LARGEST_REQUEST.with(|c| c.set(c.get().max(new_size)));
+        if new_size > 1 << 36 {
+            return std::ptr::null_mut();
+        }
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Probe = Probe;
 
 const NODESIZE: usize = 16384;
 const CSUM_LEN: usize = 32;
@@ -165,4 +208,63 @@ fn a_block_damaged_in_every_copy_still_reports_the_checksum() {
         matches!(err, lambutter::Error::CsumMismatch { .. }),
         "{err:?}"
     );
+}
+
+const INODE_ITEM_KEY: u8 = 1;
+
+/// Set the size in the inode item of `objectid`.
+fn set_inode_size(img: &mut [u8], objectid: u64, size: u64) {
+    let mut changed = 0;
+    for at in tree_blocks(img) {
+        let nritems = u32::from_le_bytes(img[at + 96..at + 100].try_into().unwrap()) as usize;
+        if img[at + 100] != 0 || nritems == 0 || HEADER_LEN + nritems * ITEM_LEN > NODESIZE {
+            continue;
+        }
+        for i in 0..nritems {
+            let item = at + HEADER_LEN + i * ITEM_LEN;
+            let id = u64::from_le_bytes(img[item..item + 8].try_into().unwrap());
+            if (id, img[item + 8]) == (objectid, INODE_ITEM_KEY) {
+                let data = u32::from_le_bytes(img[item + 17..item + 21].try_into().unwrap());
+                let size_at = at + HEADER_LEN + data as usize + 16;
+                img[size_at..size_at + 8].copy_from_slice(&size.to_le_bytes());
+                reseal(img, at, NODESIZE, 4);
+                changed += 1;
+            }
+        }
+    }
+    assert!(changed > 0, "the fixture holds the inode item");
+}
+
+/// Read `/hello.txt` after raising its size to `claim`, and report the result
+/// with the largest single allocation the read asked for.
+fn read_with_claimed_size(claim: u64) -> (Result<usize, lambutter::Error>, usize) {
+    let mut img = load_image("f1_single_uncompressed");
+    let objectid = open(&img)
+        .unwrap()
+        .resolve(path("/hello.txt"))
+        .unwrap()
+        .objectid();
+    set_inode_size(&mut img, objectid, claim);
+    let mut fs = open(&img).unwrap();
+    LARGEST_REQUEST.with(|c| c.set(0));
+    let read = fs.read_file(path("/hello.txt")).map(|data| data.len());
+    (read, LARGEST_REQUEST.with(Cell::get))
+}
+
+#[test]
+fn a_huge_claimed_size_doesnt_drive_the_up_front_reservation() {
+    // A few bytes of inode make the size 244 GiB with one small extent to
+    // back it. The reader used to reserve the whole claim before reading.
+    let (read, largest) = read_with_claimed_size(261_977_014_271);
+    assert!(read.is_err(), "{read:?}");
+    assert!(largest < 1 << 22, "asked for {largest} bytes at once");
+}
+
+#[test]
+fn a_moderate_claim_with_nothing_behind_it_is_refused_before_it_is_reserved() {
+    // 200 MiB of zeros claimed by a file of a few bytes: below any cap on the
+    // size alone, but nothing on disk backs it.
+    let (read, largest) = read_with_claimed_size(200 << 20);
+    assert!(read.is_err(), "{read:?}");
+    assert!(largest < 1 << 22, "asked for {largest} bytes at once");
 }

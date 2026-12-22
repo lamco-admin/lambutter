@@ -178,6 +178,22 @@ pub(crate) fn read_file<R: BlockRead>(
     }
     let file_size = metadata.size;
 
+    // The size is the inode's claim, so it can't drive the reservation below
+    // until the file's own extent items have been shown to back it.
+    if file_size > MAX_READ_FILE_BYTES {
+        return Err(Error::OutOfMemory {
+            token: "file_buffer",
+        });
+    }
+    check_backing(
+        reader,
+        chunk_map,
+        nodesize,
+        fs_tree_root,
+        objectid,
+        file_size,
+    )?;
+
     let file_size_usize: usize = file_size.try_into().map_err(|_| Error::OutOfMemory {
         token: "file_size_overflow",
     })?;
@@ -253,6 +269,128 @@ pub(crate) fn read_file<R: BlockRead>(
     }
 
     finalize(out, file_size)
+}
+
+/// The most `read_file` returns in one buffer. A bootloader reads kernels and
+/// initrds through `read_file_at`, whose memory is the caller's buffer.
+const MAX_READ_FILE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The most zeros a file's size may owe to holes, preallocated space and a size
+/// past its last extent, none of which has anything on disk behind it.
+const MAX_ZERO_FILL_BYTES: u64 = MAX_DECOMPRESSED_EXTENT_BYTES as u64;
+
+/// Walk the file's extent items and refuse a size they don't account for: the
+/// bytes with data behind them, plus at most [`MAX_ZERO_FILL_BYTES`] of zeros.
+/// One cheap pass over item headers, so `read_file` can reserve its buffer
+/// from what the file holds and not from what the inode says.
+fn check_backing<R: BlockRead>(
+    reader: &mut R,
+    chunk_map: &ChunkMap,
+    nodesize: u32,
+    fs_tree_root: u64,
+    objectid: u64,
+    file_size: u64,
+) -> Result<()> {
+    let mut backed = 0u64;
+    let mut next_target = DiskKey {
+        objectid,
+        item_type: EXTENT_DATA_KEY,
+        offset: 0,
+    };
+    'walk: while let Some((leaf, mut idx)) =
+        find_first_ge(reader, chunk_map, nodesize, fs_tree_root, &next_target)?
+    {
+        let mut advanced = false;
+        while idx < leaf.header.nritems {
+            let item = leaf.leaf_item(idx)?;
+            if item.key.objectid != objectid
+                || item.key.item_type != EXTENT_DATA_KEY
+                || item.key.offset >= file_size
+            {
+                break 'walk;
+            }
+            let data = leaf.leaf_item_data(item)?;
+            backed =
+                backed.saturating_add(backed_bytes(chunk_map, data, file_size - item.key.offset)?);
+            next_target.offset = item.key.offset.saturating_add(1);
+            idx += 1;
+            advanced = true;
+        }
+        if !advanced {
+            break;
+        }
+    }
+    if file_size.saturating_sub(backed) > MAX_ZERO_FILL_BYTES {
+        return Err(Error::OutOfMemory { token: "hole_fill" });
+    }
+    Ok(())
+}
+
+/// The bytes of one extent item (at most `room`) that have data behind them.
+/// A regular extent's range must be mapped, and a compressed one can't expand
+/// past the decompression cap.
+fn backed_bytes(chunk_map: &ChunkMap, data: &[u8], room: u64) -> Result<u64> {
+    let header = extent_header(data, 0)?;
+    match header.ty {
+        FILE_EXTENT_INLINE => {
+            let held = data.len().saturating_sub(ExtentDataHeader::SIZE) as u64;
+            let n = if header.compression == COMPRESS_NONE {
+                header.ram_bytes.min(held)
+            } else {
+                header.ram_bytes.min(MAX_DECOMPRESSED_EXTENT_BYTES as u64)
+            };
+            Ok(n.min(room))
+        }
+        FILE_EXTENT_REG | FILE_EXTENT_PREALLOC => {
+            let regular = ExtentDataRegular::parse(data, ExtentDataHeader::SIZE).ok_or(
+                Error::CorruptBtree {
+                    token: "extent_tail_short",
+                    logical: 0,
+                },
+            )?;
+            if regular.disk_bytenr == 0 || header.ty == FILE_EXTENT_PREALLOC {
+                return Ok(0);
+            }
+            let emit = regular.num_bytes.min(room);
+            if header.compression != COMPRESS_NONE {
+                if emit > MAX_DECOMPRESSED_EXTENT_BYTES as u64 {
+                    return Err(Error::BadCompression {
+                        algorithm: "comp_oversized",
+                    });
+                }
+                return Ok(emit);
+            }
+            let start =
+                regular
+                    .disk_bytenr
+                    .checked_add(regular.offset)
+                    .ok_or(Error::CorruptBtree {
+                        token: "extent_overflow",
+                        logical: regular.disk_bytenr,
+                    })?;
+            ensure_mapped(chunk_map, start, emit)?;
+            Ok(emit)
+        }
+        _ => Err(Error::CorruptBtree {
+            token: "extent_type_unknown",
+            logical: 0,
+        }),
+    }
+}
+
+/// Every byte of `[logical, logical + len)` lies in a chunk, as
+/// `read_through_chunks` will need.
+fn ensure_mapped(chunk_map: &ChunkMap, mut logical: u64, mut len: u64) -> Result<()> {
+    while len > 0 {
+        let resolved = chunk_map.resolve(logical)?;
+        let take = len.min(resolved.contiguous_bytes);
+        logical = logical.checked_add(take).ok_or(Error::CorruptBtree {
+            token: "extent_overflow",
+            logical,
+        })?;
+        len -= take;
+    }
+    Ok(())
 }
 
 /// Read up to `buf.len()` bytes from `objectid` starting at file `offset`.
