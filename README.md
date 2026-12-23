@@ -146,8 +146,8 @@ it.
   and the `#[non_exhaustive]` enums
 - A harness for larger images (`tests/real_images.rs`, `LAMBUTTER_REAL_IMAGES`)
   that compares every listing, symlink and file hash with the tree that went in
-- 5 cargo-fuzz harnesses, all starting from the kernel-written fixtures with
-  checksums bypassed
+- 6 cargo-fuzz harnesses. Five start from the kernel-written fixtures with
+  checksums bypassed, and the sixth feeds the decompressors directly
 - Live host validation: `examples/inspect.rs` against live openSUSE
   Tumbleweed btrfs partition with Snapper-managed default-subvol
   redirect — 6 path reads (regular file 38 MB full-extent walk +

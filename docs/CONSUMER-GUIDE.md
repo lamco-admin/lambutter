@@ -336,7 +336,7 @@ consumer needed to follow symlinks.
 
 ### 7.3 Fuzz your translation layer
 
-Lambutter ships 5 cargo-fuzz harnesses for the on-disk parsing path.
+Lambutter ships 6 cargo-fuzz harnesses for the on-disk parsing path.
 Your translation layer (BlockRead impl, error mapping, path
 canonicalization) is a NEW attack surface — fuzz it independently if
 your consumer is security-sensitive.
