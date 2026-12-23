@@ -6,9 +6,7 @@
 **Companion to:** `~/lamboot-dev/docs/analysis/BTRFS-FORMAT-READONLY-REFERENCE-2026-04-27.md`
 **Audience:** lambutter developers + reviewers preparing v0.1.0 for ship.
 
-This document is the deliverable from research-explore session
-`1358184b-f1ed-4cf0-94a0-dcf9bb0d5804`, thread
-`1a64de8b-488d-44c3-b45f-cbe517bb5223`.
+This document is the test and fuzz plan for lambutter.
 
 ---
 
@@ -437,7 +435,4 @@ the rest can land in v0.1.1.
 
 ## 11. Document control
 
-- 2026-04-28 — initial creation; research session
-  `1358184b-f1ed-4cf0-94a0-dcf9bb0d5804` thread
-  `1a64de8b-488d-44c3-b45f-cbe517bb5223`. Findings:
-  `f4820f29` (cross-leaf), `4790fffb` (oracles), `0b208e26` (audit).
+- 2026-04-28: initial creation.
