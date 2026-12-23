@@ -196,6 +196,9 @@ pub enum Error {
     /// File was found but is not a regular file (directory, symlink, etc.).
     NotARegularFile,
 
+    /// Path resolved but does not point at a directory.
+    NotADirectory,
+
     /// `open_subvol_path` named something other than a subvolume root
     /// (0.4.0).
     NotASubvolume,
@@ -501,6 +504,7 @@ Tokens used in `Error` variants and trust-log integration. Stable across patch r
 | `bad_csum_sb` | `Error::BadSuperblock` | superblock csum field did not validate |
 | `gen_skew` | `Error::BadSuperblock` | superblock copies disagree on generation |
 | `feat_zoned` | `Error::UnsupportedFeature` | `BTRFS_FEATURE_INCOMPAT_ZONED` set |
+| `feat_extent_tree_v2` | `Error::UnsupportedFeature` | `BTRFS_FEATURE_INCOMPAT_EXTENT_TREE_V2` (bit 13) set |
 | `feat_raid_stripe_tree` | `Error::UnsupportedFeature` | `BTRFS_FEATURE_INCOMPAT_RAID_STRIPE_TREE` set |
 | `feat_remap_tree` | `Error::UnsupportedFeature` | `BTRFS_FEATURE_INCOMPAT_REMAP_TREE` (bit 17) set |
 | `feat_unknown_incompat` | `Error::UnsupportedFeature` | an incompat bit lambutter doesn't know is set |

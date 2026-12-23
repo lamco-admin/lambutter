@@ -236,6 +236,7 @@ fn translate(err: lambutter::Error) -> MyError {
     match err {
         NotFound                         => MyError::not_found(),
         NotARegularFile                  => MyError::is_directory_or_symlink(),
+        NotADirectory                    => MyError::not_a_directory(),
         NotASymlink                      => MyError::unsupported("not_a_symlink"),
         NotASubvolume                    => MyError::unsupported("not_a_subvolume"),
         BadSuperblock(reason)            => MyError::corrupt(reason_token(reason)),
@@ -247,6 +248,8 @@ fn translate(err: lambutter::Error) -> MyError {
         BadCompression { algorithm }     => MyError::corrupt(algorithm),
         OutOfMemory { token }            => MyError::oom(token),
         Io { token, offset: _ }          => MyError::io(token),
+        // `Error` is `#[non_exhaustive]`: a later release may add variants.
+        _                                => MyError::unsupported("unknown_error"),
     }
 }
 ```

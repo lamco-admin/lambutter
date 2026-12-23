@@ -86,10 +86,10 @@ what evidence we have.
 | `RAID1` | ⊕ | Two-copy mirror; from 0.5.0 the copy on the device being read |
 | `RAID1C3` | ⊕ | Three-copy mirror |
 | `RAID1C4` | ⊕ | Four-copy mirror |
-| `RAID0` | ✗ (rejected cleanly) | Striped without parity; `Error::UnsupportedProfile("raid0")` |
-| `RAID10` | ✗ (rejected cleanly) | Striped mirror; `Error::UnsupportedProfile("raid10")` |
-| `RAID5` | ✗ (rejected cleanly) | Parity stripe; `Error::UnsupportedProfile("raid5")` |
-| `RAID6` | ✗ (rejected cleanly) | Dual-parity stripe; `Error::UnsupportedProfile("raid6")` |
+| `RAID0` | ✗ (rejected cleanly) | Striped without parity; `Error::UnsupportedProfile("prof_raid0")` |
+| `RAID10` | ✗ (rejected cleanly) | Striped mirror; `Error::UnsupportedProfile("prof_raid10")` |
+| `RAID5` | ✗ (rejected cleanly) | Parity stripe; `Error::UnsupportedProfile("prof_raid5")` |
+| `RAID6` | ✗ (rejected cleanly) | Dual-parity stripe; `Error::UnsupportedProfile("prof_raid6")` |
 
 The "rejected cleanly" cases mean lambutter does not panic, does not
 read garbage data — it returns a typed `Error::UnsupportedProfile`
@@ -167,7 +167,7 @@ branch.
 | `METADATA_UUID` | bit 10 | ✓ (tolerated) |
 | `RAID1C34` | bit 11 | ✓ |
 | `ZONED` | bit 12 | ✗ — rejected, `UnsupportedFeature("feat_zoned")` |
-| `EXTENT_TREE_V2` | bit 13 | ✓ (tolerated) |
+| `EXTENT_TREE_V2` | bit 13 | ✗, rejected as `UnsupportedFeature("feat_extent_tree_v2")` (experimental, never finalized) |
 | `RAID_STRIPE_TREE` | bit 14 | ✗ — rejected, `UnsupportedFeature("feat_raid_stripe_tree")` |
 | `SIMPLE_QUOTA` | bit 16 | ✓ (tolerated) |
 | `REMAP_TREE` | bit 17 | ✗ — rejected, `UnsupportedFeature("feat_remap_tree")` (Linux 7.0, experimental) |

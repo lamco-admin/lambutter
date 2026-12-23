@@ -108,7 +108,7 @@ verify with `btrfs filesystem df` from Linux.
 
 ---
 
-### 1.5 `Error::UnsupportedProfile("raid0" | "raid10" | "raid5" | "raid6")`
+### 1.5 `Error::UnsupportedProfile("prof_raid0" | "prof_raid10" | "prof_raid5" | "prof_raid6")`
 
 **Symptom:** `open()` succeeds (superblock is OK), but the first
 attempt to read from a chunk fails with this error.
@@ -190,6 +190,29 @@ If it IS a symlink: implement the symlink-follow pattern from
 
 **Prevention:** always call `metadata()` first if you don't know
 whether the path is a regular file, symlink, or directory.
+
+---
+
+### 2.2a `Error::NotADirectory` on what should be a directory
+
+**Symptom:** `read_dir("/boot/loader")` returns this error, though Linux
+lists entries under that path.
+
+**Cause:** the path resolves to something that isn't a directory: a
+regular file, or a symlink. A symlink to a directory is still a symlink,
+and lambutter never follows one. ostree and bootc put `/boot/loader`
+behind a symlink to `loader.1`.
+
+**Resolution:** read the link and list its target, resolving a relative
+target against the link's parent:
+
+```rust
+let target = fs.read_link(path)?;   // b"loader.1"
+let entries = fs.read_dir(Path::new(b"/boot/loader.1")?)?;
+```
+
+A symlink in the middle of a path (`/boot/loader/entries`) isn't followed
+either, and resolves to `NotFound`: resolve the link first, then the rest.
 
 ---
 

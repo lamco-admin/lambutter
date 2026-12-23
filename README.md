@@ -25,30 +25,118 @@ on SINGLE / DUP / RAID1 / RAID1C3 / RAID1C4 btrfs volumes, at the default
 subvolume or one chosen by id or path, crossing into nested subvolumes the
 way a Linux mount does. A filesystem across several devices is read from
 the device it's given, and a chunk with no copy there is refused. Decodes
-zstd, zlib and LZO extents, and refuses RAID0/10/5/6, ZONED,
-RAID_STRIPE_TREE, REMAP_TREE, fscrypt markers and any unknown incompat
-feature with a typed error. See
+zstd, zlib and LZO extents. See
 [`docs/SPEC-LAMBUTTER.md` §2](https://github.com/lamco-admin/lambutter/blob/main/docs/SPEC-LAMBUTTER.md)
 for scope and [`CHANGELOG.md`](https://github.com/lamco-admin/lambutter/blob/main/CHANGELOG.md)
-for what changed. Data-block CSUM verification and snapshot enumeration
-are not implemented.
+for what changed. Snapshot enumeration isn't implemented.
+
+## What it checks, and what it doesn't
+
+**Data extents aren't checksum-verified.** Every metadata block is checked
+against its CRC32C, with the second copy of a DUP or RAID1 block tried when the
+first fails, but file data is returned as stored. One flipped byte inside a
+3 MiB file read back as good data with no error, where Linux returns `EIO` and
+logs a checksum failure. On a healthy disk the bytes are right, and on a
+damaged one a kernel or an initramfs can be wrong without lambutter saying so.
+Verify what you load (a signature, a hash from a signed manifest) when the
+disk isn't trusted.
+
+**Only the crc32c checksum type is read.** A filesystem made with
+`--csum xxhash`, `sha256` or `blake2` is refused with a typed error
+(`csum_xxhash`, `csum_sha256`, `csum_blake2`). No distribution default uses them.
 
 **The log tree isn't replayed.** btrfs keeps recent `fsync`ed changes in a log
 tree that Linux replays at mount. lambutter reads the last committed tree and
 skips the log, so after a power cut or crash it can show a file's old content
-or miss a file that was created and `fsync`ed but not yet committed.
-Mounting the filesystem once under Linux replays the log and commits it.
+or miss a file that was created and `fsync`ed but not yet committed. Linux's
+own plain read-only mount refuses such a filesystem too ("log replay required
+on RO media") and needs `-o ro,rescue=nologreplay`, which is what lambutter's
+view matched on the image tested. Mounting the filesystem once read-write under
+Linux replays the log and commits it.
+
+**In-flight superblock flags are read as they stand.** Superblock flag bits 35
+to 41 mark an offline `btrfstune` conversion that didn't finish (changing the
+fsid, the block group tree or the checksums). Linux refuses to mount such a
+filesystem. lambutter doesn't look at those bits and reads the trees as they are
+on disk, so a half-converted filesystem opens, and a conversion that rewrote
+only part of the checksums would show up as a checksum mismatch on the blocks it
+hadn't reached. That state wasn't tested on a real half-converted image.
+
+**What it refuses, with a typed error:** RAID0, RAID10, RAID5 and RAID6 chunks
+(`prof_raid0`, `prof_raid10`, `prof_raid5`, `prof_raid6`), a chunk with no copy
+on the device being read (`prof_other_device`), the incompat features ZONED,
+EXTENT_TREE_V2, RAID_STRIPE_TREE and REMAP_TREE (`feat_zoned`,
+`feat_extent_tree_v2`, `feat_raid_stripe_tree`, `feat_remap_tree`), any
+incompat bit it doesn't know (`feat_unknown_incompat`), and fscrypt markers on
+an extent or a name (`feat_encryption`). Compat and compat-ro bits are
+read-only compatible and don't stop a read.
+
+**A symlink isn't followed, and isn't a directory.** `read_dir` on a symlink,
+including one that points at a directory, returns `Error::NotADirectory`, and
+so does `read_dir` on a regular file. Read the link with `read_link` and list
+its target. This matters for ostree and bootc, where `/boot/loader` is a
+symlink to `loader.1`.
+
+### Checked against
+
+What `mkfs.btrfs` makes with no options, as read by lambutter. Each row is an
+image whose superblock was inspected with that distribution's own
+`btrfs inspect-internal dump-super`. Every one has crc32c checksums, 16 KiB
+nodes, 4 KiB sectors, a free space tree, and (single device) `single` data with
+`DUP` metadata and system. With two devices, `single` data with `RAID1`
+metadata and system.
+
+| `incompat_flags` | `compat_ro_flags` | btrfs-progs, and who ships it |
+|---|---|---|
+| 0x341 | 0x3 | 6.2 (Debian 12), 6.5.1 (openSUSE Leap 15.6, SLE 15 SP7), 6.6.3 (Ubuntu 24.04), 6.12 (Oracle Linux 9) |
+| 0x361 | 0x3 | 6.14 (Debian 13, openSUSE Leap 16.0, SLES 16.0), 6.17.1 (Ubuntu 26.04) |
+| 0x361 | 0xb | 6.19.1 (Fedora 42 update channel), 7.1 (Fedora 43 to 45, Amazon Linux 2023, openSUSE Tumbleweed), 7.3 (Debian unstable, Arch, Alpine edge) |
+
+Bit 0x20 (big metadata) shows from btrfs-progs 6.14. compat_ro bit 0x8 is the
+block group tree, the default from btrfs-progs 6.19; lambutter reads the chunk
+tree, so it doesn't need to read the block group items. Filesystems from each
+of those releases were also filled by the Linux 6.12 kernel and read back
+identically (every file's bytes, symlink targets, directory listings, hard link
+counts and modes), and `tests/fixtures/data` carries small images of the
+block-group-tree default, `-O squota` and 16 KiB sectors.
+
+Also read correctly: node sizes 4, 32 and 64 KiB; sector sizes 4, 8, 16 and
+64 KiB (the last three against the source tree, since an x86 Linux kernel can't
+mount them); mixed block groups; squota and quota groups; the free space tree
+and block group tree each on and off; no-holes, skinny metadata and extended
+inode refs each off; zstd, zlib and LZO (as mount options, per-directory
+properties and `btrfs filesystem defragment`); `metadata_uuid`; seed devices;
+reflinks; fs-verity files; the SUSE snapshot layout with the default subvolume
+moved to a snapshot; RAID1, RAID1C3 and RAID1C4 read from any one member.
+
+The experimental layouts (`extent-tree-v2`, `raid-stripe-tree`, `remap-tree`)
+and fscrypt can't be made by any `mkfs.btrfs` or kernel build a distribution
+ships, so their refusals are tested on images with the bit or marker set by
+hand. Installer-chosen `mkfs` options (Anaconda, Agama, Calamares, Subiquity,
+archinstall) weren't examined, and nothing was booted under UEFI firmware.
+
+A weekly job (`.github/workflows/mkfs-defaults.yml`) makes a default
+filesystem with the newest `mkfs.btrfs` of Fedora, Arch, openSUSE Tumbleweed,
+Debian, Ubuntu and Alpine, fills it, and fails if lambutter refuses or misreads
+it.
 
 **Validation posture:**
-- 59 host unit tests across all modules
-- 3 crafted-image tests on kernel-written fixtures: an extent that starts past
-  its file's size, and DUP tree blocks damaged in one copy and in every copy
+- 60 host unit tests across all modules
+- 5 crafted-image tests on kernel-written fixtures: an extent that starts past
+  its file's size, DUP tree blocks damaged in one copy and in every copy, and a
+  file whose declared size is far past its extents
 - 15 fixture-based oracle tests on images written by the Linux kernel
   (uncompressed, zstd, zlib, LZO, DUP metadata, NO_HOLES sparse,
   symlinks, extents and directories spanning B-tree leaves, varied LZO
   segments, subvolumes and snapshots, chunked reads, RAID1 and single
   data across two devices, fscrypt markers set by hand on a
   kernel-written image, smoke)
+- Tests on images `mkfs.btrfs` wrote with the current defaults (block group
+  tree, squota, 16 KiB sectors, an ostree-style `/boot`), the error for a
+  directory read on a file or symlink, the refusal of each unfinished layout,
+  and the `#[non_exhaustive]` enums
+- A harness for larger images (`tests/real_images.rs`, `LAMBUTTER_REAL_IMAGES`)
+  that compares every listing, symlink and file hash with the tree that went in
 - 5 cargo-fuzz harnesses, all starting from the kernel-written fixtures with
   checksums bypassed
 - Live host validation: `examples/inspect.rs` against live openSUSE

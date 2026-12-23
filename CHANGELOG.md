@@ -15,24 +15,55 @@ separate publishable releases.
 
 ## [Unreleased]
 
-No new error tokens, so a patch release under the policy below.
+New error variant and tokens, so a minor release under the policy below.
+
+### Breaking
+
+- **`Error::NotADirectory` is a new variant, and `Error`, `SuperblockReason`
+  and `SliceReadError` are now `#[non_exhaustive]`.** A `match` on `Error` that
+  lists every variant no longer compiles until it gains a `NotADirectory` arm or
+  a `_` arm. With the attribute in place, later releases can add variants
+  without breaking a downstream `match`.
+- **`read_dir` on anything that isn't a directory is an error.** It returned
+  `Ok` with an empty list for a regular file, a symlink to a directory and a
+  symlink to a file; it now returns `Err(Error::NotADirectory)`. Code that
+  relied on the empty list as "nothing here" needs to handle the error.
+- **A filesystem with `EXTENT_TREE_V2` set is refused** with
+  `UnsupportedFeature("feat_extent_tree_v2")`. It was opened without a look.
+  The layout is experimental and never finalized, no distribution's
+  `mkfs.btrfs` can create one, and Linux 6.12 refuses it as an unknown
+  feature.
+- **`read_file` refuses a file with more than 16 MiB of unbacked zeros or over
+  256 MiB** as `OutOfMemory("hole_fill")` or `OutOfMemory("file_buffer")`.
+  0.5.0 read both. `read_file_at` has no such limit.
 
 ### Fixed
 
+- **`read_dir` listed a symlink to a directory as empty.** Linux lists the
+  directory behind the link. On an ostree or bootc `/boot`, where
+  `/boot/loader` is a symlink to `loader.1`, a bootloader saw no boot entries.
+  The error above lets a caller notice and follow the link with `read_link`.
 - **A crafted superblock could panic the open.** `sys_chunk_array_size` was
   never compared with the 2,048-byte array, and a chunk entry's stripe count
   was bounded only by that size. A superblock with a valid checksum, a size of
-  0xFFFF and a chunk claiming 100 stripes panicked on a slice past the array
-  (`format/repr.rs`), which aborts a bootloader. A copy whose size is past
-  the array is now a bad copy (`BadSuperblock(BadGeometry)`), and the chunk
-  parser refuses a length past the array it's given. Affects 0.3.0 to 0.5.0.
+  0xFFFF and a chunk claiming 100 stripes panicked on a slice past the array,
+  which aborts a bootloader. A copy whose size is past the array is now a bad
+  copy (`BadSuperblock(BadGeometry)`), and the chunk parser refuses a length
+  past the array it's given. Affects 0.3.0 to 0.5.0.
+- **A few bytes of inode could make `read_file` ask for hundreds of GiB.** The
+  buffer was reserved from the inode's claimed size before a byte was read, and
+  a 232-byte input requested 244 GiB. A UEFI heap that can't grant that, or
+  grants part of it, starves the boot. The file's extent items are now checked
+  first, in one pass over their headers: The size must be backed by extents
+  with data (a regular extent's range has to be mapped, and a compressed one
+  can't expand past 16 MiB), plus at most 16 MiB of zeros from holes,
+  preallocation and a size past the last extent. Affects 0.3.0 to 0.5.0.
 - **`read_file` failed on files that Linux reads.** A file that ends in a hole,
   with space preallocated past its size (`truncate`, then `fallocate
   --keep-size`), has an extent item starting at or past the size, and
   `read_file` gave `CorruptBtree` with `extent_past_eof`. It now stops at the
   first extent that starts at or past the size and reads the rest as zeros.
-  `read_file_at` already did, so LamBoot, which uses it, wasn't affected.
-  Affects 0.3.0 to 0.5.0.
+  `read_file_at` already did. Affects 0.3.0 to 0.5.0.
 - **A stale superblock copy could win over the live one.** The loader took
   the highest generation among all copies without checking where each copy
   says it lives. Reformatting a large device with a smaller filesystem leaves
@@ -49,16 +80,47 @@ No new error tokens, so a patch release under the policy below.
   first copy's error is returned only when none is good. File data isn't
   checksummed, so this covers tree blocks only. Affects 0.3.0 to 0.5.0.
 
-### Documented
+### Added
 
-- **The log tree isn't replayed, and the README now says so.** Changes that
-  were `fsync`ed but not yet committed when power was cut live in the log
-  tree, which Linux replays at mount and lambutter skips. Such a filesystem
-  reads as of the last commit: A rewritten file shows its old content and a
-  new `fsync`ed file is missing. Applies to every release.
+- Error variant `NotADirectory` and token `feat_extent_tree_v2`.
+- `examples/list_tree.rs`, which prints one line per entry of an image, to diff
+  against a listing of the same filesystem mounted by Linux.
+
+### Changed
+
+- **The README says plainly what isn't checked.** File data isn't
+  checksum-verified (a flipped data byte reads back as good data where Linux
+  returns `EIO`; metadata checksums are verified), checksum types other than
+  crc32c are refused, the log tree isn't replayed (and Linux's plain `ro`
+  mount refuses such a filesystem too, so lambutter's view matches
+  `ro,rescue=nologreplay`), and superblock flag bits 35 to 41 (an unfinished
+  `btrfstune` conversion) are read as they stand, though Linux refuses them.
+  A "Checked against" table lists what `mkfs.btrfs` makes by default, from
+  btrfs-progs 6.2 to 7.3.
+- Documentation brought up to date: The feature inventory's version and
+  profile tokens (`prof_raid0`, not `raid0`), `EXTENT_TREE_V2` no longer
+  listed as tolerated, test counts, and a troubleshooting entry for
+  `NotADirectory`.
 
 ### Testing
 
+- **A weekly check on the newest `mkfs.btrfs`.** A workflow builds a
+  default filesystem with no options on Fedora, Arch, openSUSE Tumbleweed,
+  Debian, Ubuntu and Alpine, fills it with `mkfs.btrfs --rootdir`, and fails
+  if lambutter refuses or misreads it. An empty reference listing fails the
+  run, so a container missing a tool can't pass by comparing nothing.
+- **Fixtures for the current defaults.** Small `mkfs.btrfs` images with the
+  block group tree default of btrfs-progs 6.19 and later, `-O squota`, and
+  16 KiB sectors, each holding an ostree-style `/boot`, and tests that read
+  `/boot/loader` as a symlink, refuse `read_dir` on a file and on a symlink,
+  and don't follow a symlink in the middle of a path.
+- **A harness for larger images.** `tests/real_images.rs` compares every
+  listing, symlink target and file hash of the images in `LAMBUTTER_REAL_IMAGES`
+  with the tree that went in, and counts false refusals and misreads. Both
+  must be zero.
+- **Tests for each unfinished layout and the in-flight flags**, on a real image
+  with the bit set by hand, and an external-crate test that the public enums
+  are `#[non_exhaustive]`.
 - **The fuzz targets now get past the superblock.** Four of the five targets
   took raw images, which fail the superblock checksum or have no valid
   superblock at all, so they ended at 179 to 191 coverage points, the same as
@@ -66,18 +128,8 @@ No new error tokens, so a patch release under the policy below.
   all five targets now start from the committed `mkfs.btrfs` fixtures and
   patch only their non-zero chunks, which takes them to 1,400 to 2,100 points
   within a minute. `fuzz/seed-corpus.sh` loads one seed per fixture.
-- **`read_file` no longer reserves the size the inode claims.** The buffer was
-  reserved from the inode's size before a byte was read, so a few bytes of
-  inode could ask for hundreds of GiB. A 232-byte fuzz input requested 244 GiB.
-  A UEFI heap that can't grant that, or grants part of it, starves the boot.
-  The file's extent items are now checked first, in one pass over their
-  headers. The size must be backed by extents with data (a regular extent's
-  range has to be mapped, and a compressed one can't expand past 16 MiB), plus
-  at most 16 MiB of zeros from holes, preallocation and a size past the last
-  extent, and `read_file` returns at most 256 MiB, as
-  `OutOfMemory("file_buffer")` or `OutOfMemory("hole_fill")` otherwise. A
-  sparse file with more than 16 MiB of unbacked zeros, or a file over 256 MiB,
-  now needs `read_file_at`. Affects 0.3.0 to 0.5.0.
+- **CI denies panic sites in library code** (`unwrap`, `expect`, `panic!`,
+  `todo!`, `unimplemented!`, `unreachable!`).
 
 ## [0.5.0] - 2026-10-15
 

@@ -4,7 +4,7 @@
 implements, what it deliberately omits, and the rationale for each
 choice. Update at every minor version bump.
 
-**As of v0.3.0.** Companion to:
+**Current as of the 0.5 series plus the changes in `CHANGELOG.md` under `[Unreleased]`.** Companion to:
 - `SPEC-LAMBUTTER.md` (design spec — what we *intend* to do)
 - `SUPPORTED-SCENARIOS.md` (real-world btrfs config matrix — what
   *works* in practice)
@@ -24,7 +24,8 @@ choice. Update at every minor version bump.
 | Reject bad magic | ✓ | `BadSuperblock(BadMagic)` |
 | Reject bad csum | ✓ | `BadSuperblock(BadCsum)` |
 | Reject unsupported csum_type (xxhash / sha256 / blake2), read before the CRC32C check | ✓ | `UnsupportedChecksum("csum_xxhash" / "csum_sha256" / "csum_blake2")` |
-| Reject unsupported INCOMPAT flags (ZONED, RAID_STRIPE_TREE, REMAP_TREE) and any unknown bit | ✓ | `UnsupportedFeature("feat_zoned" / "feat_raid_stripe_tree" / "feat_remap_tree" / "feat_unknown_incompat")` |
+| Reject unsupported INCOMPAT flags (ZONED, EXTENT_TREE_V2, RAID_STRIPE_TREE, REMAP_TREE) and any unknown bit | ✓ | `UnsupportedFeature("feat_zoned" / "feat_extent_tree_v2" / "feat_raid_stripe_tree" / "feat_remap_tree" / "feat_unknown_incompat")` |
+| In-flight superblock flags (bits 35 to 41: changing fsid, block group tree, checksums) | read as they stand | Linux refuses these; lambutter opens them and reads the trees as they are on disk |
 | Reject bad geometry (sectorsize / nodesize outside power-of-two range) | ✓ | `BadSuperblock(BadGeometry)` |
 | Embedded `sys_chunk_array` bootstrap | ✓ | `src/chunk_tree.rs::parse_system_chunk_array` |
 
@@ -38,10 +39,10 @@ choice. Update at every minor version bump.
 | `RAID1` profile | ✓ | The copy on the device being read (0.5.0) |
 | `RAID1C3` profile | ✓ | 3-copy mirror |
 | `RAID1C4` profile | ✓ | 4-copy mirror |
-| `RAID0` profile | ✓ (rejected) | `UnsupportedProfile("raid0")` |
-| `RAID10` profile | ✓ (rejected) | `UnsupportedProfile("raid10")` |
-| `RAID5` profile | ✓ (rejected) | `UnsupportedProfile("raid5")` |
-| `RAID6` profile | ✓ (rejected) | `UnsupportedProfile("raid6")` |
+| `RAID0` profile | ✓ (rejected) | `UnsupportedProfile("prof_raid0")` |
+| `RAID10` profile | ✓ (rejected) | `UnsupportedProfile("prof_raid10")` |
+| `RAID5` profile | ✓ (rejected) | `UnsupportedProfile("prof_raid5")` |
+| `RAID6` profile | ✓ (rejected) | `UnsupportedProfile("prof_raid6")` |
 | Multi-device filesystems | ✓ (0.5.0) | Each chunk is read from the stripe whose `devid` matches the superblock's `dev_item.devid`; a chunk with no copy on this device is `UnsupportedProfile("prof_other_device")` |
 | fscrypt markers | ✓ (rejected, 0.5.0) | An extent with a non-zero `encryption` byte or a directory entry with `BTRFS_FT_ENCRYPTED` is `UnsupportedFeature("feat_encryption")` |
 
@@ -133,8 +134,9 @@ pub struct Metadata { pub size, pub nbytes, pub nlink, pub mode, pub uid, pub gi
 #[non_exhaustive]
 pub struct DirEntry { pub name: Vec<u8>, pub inode_number: u64, pub kind_byte: u8, pub inode: Inode }
 pub struct Path<'a> { /* opaque */ }
-pub enum Error { /* see error.rs */ }
-pub enum SuperblockReason { /* sub-enum of Error::BadSuperblock */ }
+#[non_exhaustive] pub enum Error { /* see error.rs */ }
+#[non_exhaustive] pub enum SuperblockReason { /* sub-enum of Error::BadSuperblock */ }
+#[non_exhaustive] pub enum SliceReadError { /* the `&[u8]` reader's errors */ }
 ```
 
 Public API is `#[deny(missing_docs)]` — every public item has a doc
@@ -158,12 +160,13 @@ log-grep consumers. The full vocabulary:
 | `BadSuperblock(UnsupportedIncompat)` | — | INCOMPAT flag we don't implement |
 | `BadSuperblock(BadGeometry)` | — | sectorsize / nodesize outside supported range |
 | `UnsupportedFeature(token)` | feature name (e.g. `"feat_zoned"`, `"feat_unknown_incompat"`) | Out of scope |
-| `UnsupportedProfile(token)` | `raid0`, `raid10`, `raid5`, `raid6`, `prof_other_device` | By design |
-| `UnsupportedChecksum(token)` | csum-type name | By design |
+| `UnsupportedProfile(token)` | `prof_raid0`, `prof_raid10`, `prof_raid5`, `prof_raid6`, `prof_other_device`, `prof_no_stripes`, `prof_unknown` | By design |
+| `UnsupportedChecksum(token)` | `csum_xxhash`, `csum_sha256`, `csum_blake2`, `csum_unknown` | By design: only crc32c is implemented |
 | `CsumMismatch { logical }` | — | Disk corruption at that bytenr |
 | `CorruptBtree { token, logical }` | `key_order`, `separator_mismatch`, `dir_entry_location`, `root_ref_short`, `item_region_overflow`, `child_count`, `depth_limit` | Disk corruption or malicious input |
 | `NotFound` | — | Caller should check; not always an error |
 | `NotARegularFile` | — | Path resolves to dir/symlink/special; caller should use the right API |
+| `NotADirectory` | n/a | `read_dir` on a regular file, a symlink (even one that points at a directory) or a special file. Read the link with `read_link` and list its target |
 | `NotASymlink` | — | `read_link` called on non-symlink |
 | `NotASubvolume` | — | `open_subvol_path` given a path that isn't a subvolume root, which a `subvol=` mount refuses too |
 | `BadCompression { algorithm }` | `comp_zlib`, `comp_lzo`, `comp_zstd` | Disk corruption or unsupported variant |
@@ -180,10 +183,11 @@ These are *not* bugs and will not be implemented in the 0.5.x line:
 | Write support | Crate is read-only by construction — non-negotiable design property |
 | Snapshot enumeration (listing every subvolume) | Not needed to boot: open the one a `subvol=` or `subvolid=` names |
 | Free-space-tree walk (FREE_SPACE_INFO) | Skipped — never needed for content reads |
-| Log-tree replay | Not needed for a consistent read: after a crash the last committed tree is intact, and lambutter reads it, as the kernel's `nologreplay` does. Changes fsynced after that commit are not visible |
+| Log-tree replay | Not needed for a consistent read: after a crash the last committed tree is intact, and lambutter reads it, as `ro,rescue=nologreplay` does. Changes fsynced after that commit are not visible. A plain Linux `ro` mount refuses such a filesystem ("log replay required on RO media") |
+| Checksum types other than crc32c | Refused (`csum_xxhash`, `csum_sha256`, `csum_blake2`). No installer or distribution default uses them |
 | UUID-tree access | Not needed for read path |
 | Quota-tree access | Not needed for read path |
-| Data-block CSUM_TREE verification | v0.2.0+ scope — metadata-block CSUMs ARE verified |
+| Data-block CSUM_TREE verification | Not implemented. Metadata-block checksums are verified; file data isn't, so a damaged data byte reads back as good data where Linux returns `EIO` |
 | Hardware-accelerated CRC32C (SSE 4.2 / ARMv8 CRC) | Software-only by default; can be added behind a feature flag |
 | Reading encrypted btrfs (`fscrypt` per-file encryption) | Not in mainline Linux; its markers are refused (0.5.0) |
 | LZ4 / xz / brotli extent decoding | Not in btrfs format spec — only zstd/zlib/LZO are valid |
