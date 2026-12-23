@@ -1,0 +1,79 @@
+# Weekly check that lambutter still reads what the newest mkfs.btrfs makes.
+#
+# btrfs-progs changed a default in 6.19 (block-group-tree), and a default
+# incompat bit that lambutter doesn't know would refuse every new filesystem
+# from that release. This builds one with no options on each distribution that
+# ships a recent btrfs-progs, fills it with `mkfs.btrfs --rootdir`, and
+# compares what lambutter reads with the tree that was put in.
+#
+# What it covers: the newest btrfs-progs each of these distributions ships,
+# with that distribution's patches, writing from user space into a 512 MiB
+# image. What it doesn't: a btrfs-progs release that no distribution has
+# packaged yet, anything a kernel writes (logs, crashes, balance, snapshots),
+# mkfs options an installer passes, and compression (`--rootdir` writes none).
+# The fixtures in tests/fixtures cover the kernel-written cases.
+
+name: mkfs defaults
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/mkfs-defaults.yml"
+      - "tests/mkfs-defaults/**"
+      - "tests/real_images.rs"
+      - "src/**"
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  newest-mkfs:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: fedora-rawhide, image: "registry.fedoraproject.org/fedora:rawhide", manager: dnf }
+          - { name: fedora-latest, image: "registry.fedoraproject.org/fedora:latest", manager: dnf }
+          - { name: arch, image: "docker.io/library/archlinux:latest", manager: pac }
+          - { name: tumbleweed, image: "registry.opensuse.org/opensuse/tumbleweed:latest", manager: zyp }
+          - { name: debian-unstable, image: "docker.io/library/debian:unstable", manager: apt }
+          - { name: ubuntu-devel, image: "docker.io/library/ubuntu:devel", manager: apt }
+          - { name: alpine-edge, image: "docker.io/library/alpine:edge", manager: apk }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: make a default image with this distribution's mkfs.btrfs
+        env:
+          CONTAINER_ENGINE: docker
+        run: |
+          mkdir -p images
+          tests/mkfs-defaults/make-default-image.sh "${{ matrix.image }}" "${{ matrix.manager }}" "${{ matrix.name }}" images
+          {
+            echo "### ${{ matrix.name }}"
+            echo '```'
+            cat "images/${{ matrix.name }}.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: read it with lambutter
+        env:
+          LAMBUTTER_REAL_IMAGES: ${{ github.workspace }}/images
+        run: cargo test --release --test real_images -- --nocapture
+      - name: what to do
+        if: failure()
+        run: |
+          echo "::error title=lambutter can't read ${{ matrix.name }}'s default mkfs.btrfs::$(cat images/${{ matrix.name }}.txt | tr '\n' ' ')"
+          cat <<'MSG'
+          lambutter refused or misread a filesystem that this distribution's
+          mkfs.btrfs makes with no options. Compare the superblock masks above
+          with the table in README.md. If the test names feat_unknown_incompat,
+          a new incompat bit became a default: find what it adds to the on-disk
+          format, add support or a named refusal, and add a fixture. If the
+          files differ, the test prints the first line that does. If mkfs.btrfs
+          or the package install failed instead, rerun the job, since the
+          distribution's mirror may be mid-update.
+          MSG
