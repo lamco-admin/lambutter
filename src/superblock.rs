@@ -141,6 +141,9 @@ fn try_load_one<R: BlockRead>(reader: &mut R, offset: u64) -> CopyOutcome {
     if rejected.contains(IncompatFlags::ZONED) {
         return CopyOutcome::UnsupportedIncompat("feat_zoned");
     }
+    if rejected.contains(IncompatFlags::EXTENT_TREE_V2) {
+        return CopyOutcome::UnsupportedIncompat("feat_extent_tree_v2");
+    }
     if rejected.contains(IncompatFlags::RAID_STRIPE_TREE) {
         return CopyOutcome::UnsupportedIncompat("feat_raid_stripe_tree");
     }
@@ -378,6 +381,16 @@ mod tests {
                 "incompat bit {bit}"
             );
         }
+    }
+
+    #[test]
+    fn rejects_extent_tree_v2_incompat() {
+        let device = device_with_primary(&with_incompat(IncompatFlags::EXTENT_TREE_V2.bits()));
+        let mut reader: &[u8] = &device;
+        assert!(matches!(
+            load(&mut reader, device.len() as u64),
+            Err(Error::UnsupportedFeature("feat_extent_tree_v2"))
+        ));
     }
 
     #[test]

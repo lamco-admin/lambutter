@@ -16,6 +16,7 @@ use crate::{
     block_read::BlockRead,
     btree::find_first_ge,
     error::{Error, Result},
+    file::read_metadata,
     format::{
         constants::{DIR_INDEX_KEY, FT_ENCRYPTED},
         repr::{DirEntry as DiskDirEntry, DiskKey},
@@ -52,6 +53,19 @@ pub(crate) fn read_dir<R: BlockRead>(
     trees: Trees<'_>,
     dir: Inode,
 ) -> Result<Vec<DirEntry>> {
+    // A file or a symlink has no DIR_INDEX items, so without this check it
+    // would list as empty, where Linux lists the directory behind a symlink.
+    let metadata = read_metadata(
+        reader,
+        trees.chunk_map,
+        trees.nodesize,
+        dir.tree_root,
+        dir.objectid,
+    )?;
+    if !metadata.is_dir() {
+        return Err(Error::NotADirectory);
+    }
+
     let mut out = Vec::new();
     let mut next_target = DiskKey {
         objectid: dir.objectid,

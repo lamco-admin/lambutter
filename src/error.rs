@@ -22,7 +22,11 @@ pub type Result<T> = core::result::Result<T, Error>;
 /// Variants carry stable `&'static str` tokens (see `docs/SPEC-LAMBUTTER.md`
 /// §11) so audit consumers (e.g. LamBoot's trust log) can match on them
 /// without parsing free text.
+///
+/// The enum is `#[non_exhaustive]`: match it with a wildcard arm, so that a new
+/// variant in a later release doesn't break the match.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Error {
     /// Underlying block read failed. `token` is supplied by the caller's
     /// `BlockRead::Error: Debug` impl indirectly — we erase it to a static
@@ -69,6 +73,11 @@ pub enum Error {
     /// Path resolved but does not point at a regular file.
     NotARegularFile,
 
+    /// Path resolved but does not point at a directory. A symbolic link to a
+    /// directory is a symbolic link, not a directory: the crate never follows
+    /// one, so the caller reads the link and resolves its target.
+    NotADirectory,
+
     /// Path resolved but does not point at a symbolic link.
     NotASymlink,
 
@@ -94,6 +103,7 @@ pub enum Error {
 /// only care about the boundary can match on `Error::BadSuperblock(_)`
 /// without enumerating the inner variants.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SuperblockReason {
     /// Magic field did not match the canonical `_BHRfS_M`.
     BadMagic,
@@ -129,6 +139,7 @@ impl fmt::Display for Error {
             }
             Self::NotFound => write!(f, "path component not found"),
             Self::NotARegularFile => write!(f, "path does not resolve to a regular file"),
+            Self::NotADirectory => write!(f, "path does not resolve to a directory"),
             Self::NotASymlink => write!(f, "path does not resolve to a symlink"),
             Self::NotASubvolume => write!(f, "path does not resolve to a subvolume root"),
             Self::BadCompression { algorithm } => write!(f, "bad compressed extent ({algorithm})"),

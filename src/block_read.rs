@@ -58,6 +58,7 @@ impl BlockRead for &[u8] {
 
 /// Error variants for the `&[u8]` adapter. Test/diagnostic only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SliceReadError {
     /// Requested offset doesn't fit in `usize`.
     OffsetTooLarge,

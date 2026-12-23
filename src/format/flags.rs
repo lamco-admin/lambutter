@@ -45,12 +45,15 @@ bitflags! {
 impl IncompatFlags {
     /// Known bits the crate refuses to mount under. `ZONED` requires
     /// zoned-block-device awareness; `RAID_STRIPE_TREE` changes how chunk
-    /// addressing works; `REMAP_TREE` (Linux 7.0, experimental) can move a
+    /// addressing works; `EXTENT_TREE_V2` (experimental, never finalized) moves
+    /// extent and checksum items into new trees this crate doesn't read;
+    /// `REMAP_TREE` (Linux 7.0, experimental) can move a
     /// block group's contents elsewhere and leave its chunk with no stripes, so
     /// the chunk map alone no longer finds the data.
     /// spec: BTRFS-FORMAT-READONLY-REFERENCE §11
     pub(crate) const fn rejected() -> Self {
         Self::ZONED
+            .union(Self::EXTENT_TREE_V2)
             .union(Self::RAID_STRIPE_TREE)
             .union(Self::REMAP_TREE)
     }
@@ -82,9 +85,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejected_covers_zoned_raid_stripe_tree_and_remap_tree() {
+    fn rejected_covers_every_unfinished_layout() {
         let r = IncompatFlags::rejected();
         assert!(r.contains(IncompatFlags::ZONED));
+        assert!(r.contains(IncompatFlags::EXTENT_TREE_V2));
         assert!(r.contains(IncompatFlags::RAID_STRIPE_TREE));
         assert!(r.contains(IncompatFlags::REMAP_TREE));
         assert!(!r.contains(IncompatFlags::COMPRESS_ZSTD));
