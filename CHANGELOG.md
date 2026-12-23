@@ -15,6 +15,8 @@ separate publishable releases.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
 New error variant and tokens, so a minor release under the policy below.
 
 ### Breaking
@@ -97,6 +99,8 @@ New error variant and tokens, so a minor release under the policy below.
   `btrfstune` conversion) are read as they stand, though Linux refuses them.
   A "Checked against" table lists what `mkfs.btrfs` makes by default, from
   btrfs-progs 6.2 to 7.3.
+- The crate's `homepage` is the lambutter page on lamco.ai, where it named the
+  LamBoot product page.
 - Documentation brought up to date: The feature inventory's version and
   profile tokens (`prof_raid0`, not `raid0`), `EXTENT_TREE_V2` no longer
   listed as tolerated, test counts, and a troubleshooting entry for

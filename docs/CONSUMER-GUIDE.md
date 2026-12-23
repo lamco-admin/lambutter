@@ -19,8 +19,8 @@ In your consumer crate's `Cargo.toml`:
 ```toml
 [dependencies]
 # Pin exactly while you stabilize against a specific lambutter behavior.
-# Loosen to "^0.3" once you're confident across the v0.3.x line.
-lambutter = { version = "=0.3.0", default-features = false, features = ["zstd", "zlib", "lzo"] }
+# Loosen to "^0.6" once you're confident across the v0.6.x line.
+lambutter = { version = "=0.6.0", default-features = false, features = ["zstd", "zlib", "lzo"] }
 ```
 
 Notes on the dependency line:
@@ -34,10 +34,10 @@ Notes on the dependency line:
   Linux installs, enable all three (zstd / zlib / lzo). For embedded
   contexts where you control the btrfs creation, `zstd` alone may be
   sufficient.
-- **Exact-pin vs loose**: lambutter follows semver. Within 0.1.x,
-  public API may *add* but not break. The exact-pin is for downstream
-  audit reproducibility — if you trust the v0.3.x semver guarantee,
-  use `^0.3.0`.
+- **Exact-pin vs loose**: lambutter follows semver. Within 0.6.x,
+  a release carries fixes only; new API, new error tokens and breaking
+  changes come in the next minor release. The exact-pin is for downstream
+  audit reproducibility. If you trust the 0.6.x guarantee, use `^0.6.0`.
 
 ---
 
@@ -358,9 +358,17 @@ sensitive contexts like bootloaders):
 4. Bump your consumer's tag/version simultaneously (lockstep is
    easier than tracking compatibility windows).
 
-For consumers using a caret requirement (`lambutter = "0.5"`):
-- Within 0.5.x: bug fixes only, per the crate's version policy. New API
+For consumers using a caret requirement (`lambutter = "0.6"`):
+- Within 0.6.x: bug fixes only, per the crate's version policy. New API
   and new error tokens come in a minor bump.
+- 0.6.0 was a breaking release. `Error` gained `NotADirectory`, and `Error`,
+  `SuperblockReason` and `SliceReadError` are `#[non_exhaustive]`, so a
+  `match` that lists every variant needs a `_` arm. `read_dir` on a file or a
+  symlink is `Err(NotADirectory)` where 0.5 returned an empty list. A
+  filesystem with `EXTENT_TREE_V2` set is refused as `feat_extent_tree_v2`.
+  `read_file` refuses a file with more than 16 MiB of unbacked zeros or over
+  256 MiB (`read_file_at` has no such limit). See `CHANGELOG.md`.
+- A requirement of `"0.5"` doesn't match 0.6.0, so moving up means editing it.
 - 0.5.0 added the error tokens `prof_other_device` and `feat_encryption`.
   No type changed shape; code that matches on token strings sees two new
   ones.
@@ -409,3 +417,4 @@ LamBoot's private development repository.
   `NotASubvolume` arm, and the 0.4 versioning notes.
 - 2026-10-15: 0.5.0. The two new refusal tokens and the 0.5 versioning
   notes.
+- 2026-12-23: 0.6.0. The pins and the versioning notes for the 0.6 line.

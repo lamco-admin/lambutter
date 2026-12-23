@@ -20,7 +20,7 @@ bare-metal kernels, and recovery tooling.
 
 ## Status
 
-**0.5.0.** Open and read regular files, symlinks and directory listings
+**0.6.0.** Open and read regular files, symlinks and directory listings
 on SINGLE / DUP / RAID1 / RAID1C3 / RAID1C4 btrfs volumes, at the default
 subvolume or one chosen by id or path, crossing into nested subvolumes the
 way a Linux mount does. A filesystem across several devices is read from
@@ -28,7 +28,8 @@ the device it's given, and a chunk with no copy there is refused. Decodes
 zstd, zlib and LZO extents. See
 [`docs/SPEC-LAMBUTTER.md` §2](https://github.com/lamco-admin/lambutter/blob/main/docs/SPEC-LAMBUTTER.md)
 for scope and [`CHANGELOG.md`](https://github.com/lamco-admin/lambutter/blob/main/CHANGELOG.md)
-for what changed. Snapshot enumeration isn't implemented.
+for what changed. Snapshot enumeration isn't implemented. File data isn't
+checksum-verified (see below); metadata is.
 
 ## What it checks, and what it doesn't
 
@@ -95,10 +96,12 @@ metadata and system.
 Bit 0x20 (big metadata) shows from btrfs-progs 6.14. compat_ro bit 0x8 is the
 block group tree, the default from btrfs-progs 6.19; lambutter reads the chunk
 tree, so it doesn't need to read the block group items. Filesystems from each
-of those releases were also filled by the Linux 6.12 kernel and read back
-identically (every file's bytes, symlink targets, directory listings, hard link
-counts and modes), and `tests/fixtures/data` carries small images of the
-block-group-tree default, `-O squota` and 16 KiB sectors.
+of those 18 distribution defaults were also filled by the Linux 6.12 kernel and
+read back identically (every file's bytes, symlink targets, directory listings,
+hard link counts and modes), and `tests/fixtures/data` carries small images of
+the block-group-tree default, `-O squota` and 16 KiB sectors. Another 19 images
+made with non-default options were compared the same way, and the cases listed
+next were compared with Linux or with the tree that went in.
 
 Also read correctly: node sizes 4, 32 and 64 KiB; sector sizes 4, 8, 16 and
 64 KiB (the last three against the source tree, since an x86 Linux kernel can't
@@ -106,14 +109,20 @@ mount them); mixed block groups; squota and quota groups; the free space tree
 and block group tree each on and off; no-holes, skinny metadata and extended
 inode refs each off; zstd, zlib and LZO (as mount options, per-directory
 properties and `btrfs filesystem defragment`); `metadata_uuid`; seed devices;
-reflinks; fs-verity files; the SUSE snapshot layout with the default subvolume
-moved to a snapshot; RAID1, RAID1C3 and RAID1C4 read from any one member.
+reflinks; fs-verity files; the SUSE snapshot layout (nested subvolumes,
+snapshots under `@/.snapshots`, the default subvolume moved to a snapshot),
+with every subvolume read by id and by path; RAID1, RAID1C3 and RAID1C4 read
+from any one member; a single-data filesystem across two devices (the files on
+the device it's given read, the rest refuse with `prof_other_device`); and
+filesystems after `btrfs balance`, `btrfs filesystem resize` and a profile
+conversion, and after `btrfs device add` with and without a balance.
 
 The experimental layouts (`extent-tree-v2`, `raid-stripe-tree`, `remap-tree`)
 and fscrypt can't be made by any `mkfs.btrfs` or kernel build a distribution
 ships, so their refusals are tested on images with the bit or marker set by
 hand. Installer-chosen `mkfs` options (Anaconda, Agama, Calamares, Subiquity,
-archinstall) weren't examined, and nothing was booted under UEFI firmware.
+archinstall) weren't examined, and none of these images was booted under UEFI
+firmware.
 
 A weekly job (`.github/workflows/mkfs-defaults.yml`) makes a default
 filesystem with the newest `mkfs.btrfs` of Fedora, Arch, openSUSE Tumbleweed,
@@ -159,7 +168,7 @@ or in `Cargo.toml`, with every codec a `/boot` might use:
 
 ```toml
 [dependencies]
-lambutter = { version = "0.5", features = ["zstd", "zlib", "lzo"] }
+lambutter = { version = "0.6", features = ["zstd", "zlib", "lzo"] }
 ```
 
 ## Use
