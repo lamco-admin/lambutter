@@ -1,0 +1,4 @@
+mkfs.btrfs, part of btrfs-progs v7.1
+-EXPERIMENTAL -INJECT -STATIC +LZO +ZSTD +UDEV +FSVERITY +ZONED CRYPTO=libgcrypt
+mkfs arguments: -O squota
+csum_type		0 (crc32c);sectorsize		4096;nodesize		16384;num_devices		1;compat_ro_flags		0xb;incompat_flags		0x10361;
