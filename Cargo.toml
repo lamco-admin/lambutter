@@ -17,7 +17,7 @@ authors = [
 license = "MIT OR Apache-2.0"
 description = "no_std read-only btrfs reader for UEFI bootloaders and embedded contexts, from Lamco Development LLC"
 repository = "https://github.com/lamco-admin/lambutter"
-homepage = "https://lamco.ai/products/lamboot/"
+homepage = "https://lamco.ai/open-source/lamboot-filesystems/lambutter/"
 documentation = "https://docs.rs/lambutter"
 readme = "README.md"
 keywords = ["btrfs", "filesystem", "no_std", "uefi", "bootloader"]
@@ -60,7 +60,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 maintenance = { status = "actively-developed" }
 
 # ---------------------------------------------------------------------------
-# Lints — per ~/lamco-admin/shared/integrated-development/templates/rust/cargo-lints.toml
+# Lints
 # ---------------------------------------------------------------------------
 
 [lints.rust]

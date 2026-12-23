@@ -4,7 +4,7 @@
 [![Docs.rs](https://docs.rs/lambutter/badge.svg)](https://docs.rs/lambutter)
 [![CI](https://github.com/lamco-admin/lambutter/actions/workflows/ci.yml/badge.svg)](https://github.com/lamco-admin/lambutter/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
-[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/products/lamboot/)
+[![Website](https://img.shields.io/badge/website-lamco.ai-blue.svg)](https://lamco.ai/open-source/lamboot-filesystems/lambutter/)
 
 **`no_std` read-only btrfs reader for UEFI bootloaders and embedded contexts.**
 
@@ -13,7 +13,7 @@ a pure-Rust, allocation-aware, read-only btrfs filesystem reader designed for
 contexts that cannot link `std` — UEFI applications, microcontrollers,
 bare-metal kernels, and recovery tooling.
 
-- **Website:** [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lambutter was written for
+- **Website:** [lambutter on lamco.ai](https://lamco.ai/open-source/lamboot-filesystems/lambutter/), and [LamBoot](https://lamco.ai/products/lamboot/), the bootloader lambutter was written for
 - **Documentation:** [docs.rs/lambutter](https://docs.rs/lambutter) and the [LamBoot docs](https://lamco.ai/products/lamboot/docs/)
 - **Repository:** [github.com/lamco-admin/lambutter](https://github.com/lamco-admin/lambutter)
 - **Company:** [Lamco Development LLC](https://lamco.ai/)

@@ -1,5 +1,4 @@
 # cargo-deny configuration for lambutter.
-# Derived from shared/integrated-development/templates/rust/cargo-deny.toml.
 # The CI `deny` job runs `cargo deny check` on every PR; run it locally the same way.
 
 [advisories]

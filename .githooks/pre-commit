@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Integrated Development Framework — pre-commit hook for Rust projects
-# Copy to .githooks/pre-commit and chmod +x
 #
 # Design decisions:
 #
