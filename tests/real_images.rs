@@ -15,6 +15,12 @@
 //!
 //! A reference line is `d PATH`, `f PATH SIZE SHA256` or `l PATH TARGET`.
 //! `tests/mkfs-defaults/make-default-image.sh` writes them.
+//!
+//! A line can also declare a refusal that is expected for one file, as
+//! `f PATH ERR TOKEN`. `read_file` refuses a file over 256 MiB, so an
+//! installer's multi-gigabyte swap file needs
+//! `f /swap.img ERR OutOfMemory { token: "file_buffer" }` in the reference;
+//! without it the run reports a false refusal for that file.
 
 #![expect(
     clippy::unwrap_used,

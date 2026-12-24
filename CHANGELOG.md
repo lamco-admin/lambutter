@@ -15,6 +15,14 @@ separate publishable releases.
 
 ## [Unreleased]
 
+### Documentation
+
+- The README's "Checked against" section now covers three installer-made
+  btrfs filesystems (Anaconda on Fedora 45, Agama on openSUSE Leap 16.1,
+  Subiquity on Ubuntu 26.04.1), read and compared with Linux. The header of
+  `tests/real_images.rs` says how a reference declares the refusal of a file
+  over `read_file`'s 256 MiB limit. No source or API change.
+
 ## [0.6.0] - 2026-12-23
 
 New error variant and tokens, so a minor release under the policy below.

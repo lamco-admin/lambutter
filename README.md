@@ -120,9 +120,30 @@ conversion, and after `btrfs device add` with and without a balance.
 The experimental layouts (`extent-tree-v2`, `raid-stripe-tree`, `remap-tree`)
 and fscrypt can't be made by any `mkfs.btrfs` or kernel build a distribution
 ships, so their refusals are tested on images with the bit or marker set by
-hand. Installer-chosen `mkfs` options (Anaconda, Agama, Calamares, Subiquity,
-archinstall) weren't examined, and none of these images was booted under UEFI
-firmware.
+hand. None of these images was booted under UEFI firmware.
+
+Installers choose their own `mkfs` options and layouts, so three of them were
+run unattended in virtual machines and the btrfs each made was read back:
+
+| Installer | Distribution | `mkfs.btrfs` as the installer ran it | btrfs-progs | `incompat_flags` / `compat_ro_flags` | Default subvolume | Entries read exactly |
+|---|---|---|---|---|---|---|
+| Anaconda | Fedora 45 | `--label … -U …` | 7.1 | 0x371 / 0xb | 5 (`/boot` is a separate ext4 partition) | 42,453 |
+| Agama | openSUSE Leap 16.1 | `--force` | 6.14 | 0x363 / 0x3 | 266, a snapper snapshot (`/boot` is inside it) | 60,012 |
+| Subiquity (curtin), btrfs chosen in the autoinstall file | Ubuntu 26.04.1 | `--force --uuid …` | 6.17.1 | 0x361 / 0x3 | 5 (`/boot` is on the btrfs) | 151,558 |
+
+Each was compared with Linux's read-only mount of the same image: every
+file's size and SHA-256, every symlink target, and the listing of the default
+subvolume and, where the install made others, of the other subvolumes read by
+id and by path. Fedora added the compression flag (0x10) when the kernel wrote
+zstd-compressed data, and Leap's 0x2 is the default-subvolume bit that
+`btrfs subvolume set-default` sets. Leap's `/boot/vmlinuz` is a symlink that
+leaves `/boot` (`vmlinuz-6.12.0-…-default`, then
+`../usr/lib/modules/…/vmlinuz`), and its default subvolume holds the nested
+subvolumes as empty directories, as Linux shows them. Ubuntu's installer left
+a 3.75 GiB `/swap.img` marked NODATACOW and NODATASUM at the root: `read_file`
+refuses it with `OutOfMemory` (its 256 MiB limit) and `read_file_at` reads it
+to the byte, which is the behavior the Breaking section of the changelog
+describes. Calamares and archinstall weren't examined.
 
 A weekly job (`.github/workflows/mkfs-defaults.yml`) makes a default
 filesystem with the newest `mkfs.btrfs` of Fedora, Arch, openSUSE Tumbleweed,
@@ -146,6 +167,8 @@ it.
   and the `#[non_exhaustive]` enums
 - A harness for larger images (`tests/real_images.rs`, `LAMBUTTER_REAL_IMAGES`)
   that compares every listing, symlink and file hash with the tree that went in
+- Three installer-made btrfs filesystems (Anaconda, Agama, Subiquity), read
+  through that harness and compared with Linux's mount of the same image
 - 6 cargo-fuzz harnesses. Five start from the kernel-written fixtures with
   checksums bypassed, and the sixth feeds the decompressors directly
 - Live host validation: `examples/inspect.rs` against live openSUSE
